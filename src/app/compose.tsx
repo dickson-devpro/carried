@@ -15,8 +15,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { BURDEN_ROOMS, MY_AURA, MY_NAME, type Post } from '@/constants/posts';
+import { BURDEN_ROOMS, type Post } from '@/constants/posts';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
+import { useAuth } from '@/contexts/auth-context';
 import { usePosts } from '@/contexts/posts-context';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -27,6 +28,7 @@ type Stage = 'form' | 'crisis' | 'posted';
 const CRISIS_TERMS = ['end it', 'kill myself', 'not be here', 'suicide', 'hurt myself'];
 
 export default function ComposeScreen() {
+  const { profile } = useAuth();
   const { addPost } = usePosts();
 
   const [type, setType] = useState<PostType>('burden');
@@ -34,25 +36,39 @@ export default function ComposeScreen() {
   const [room, setRoom] = useState(BURDEN_ROOMS[0]);
   const [customRoom, setCustomRoom] = useState('');
   const [stage, setStage] = useState<Stage>('form');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const isCustomRoom = room === 'Something else…';
   const finalRoom = isCustomRoom ? customRoom.trim() : room;
-  const canSubmit = text.trim().length > 0 && (!isCustomRoom || customRoom.trim().length > 0);
+  const canSubmit =
+    !isSubmitting && text.trim().length > 0 && (!isCustomRoom || customRoom.trim().length > 0);
 
-  const submit = () => {
+  const submit = async () => {
     if (!canSubmit) return;
+    // Crisis language is checked here, before addPost is ever called — so a
+    // crisis draft never reaches the database at all, matching the
+    // prototype's behaviour exactly.
     if (type === 'burden' && CRISIS_TERMS.some((t) => text.toLowerCase().includes(t))) {
       setStage('crisis');
       return;
     }
-    addPost({
-      type,
-      room: type === 'burden' ? finalRoom : 'Small wins',
-      name: MY_NAME,
-      aura: MY_AURA,
-      text: text.trim(),
-    });
-    setStage('posted');
+
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      await addPost({
+        type,
+        room: type === 'burden' ? finalRoom : 'Small wins',
+        text: text.trim(),
+      });
+      setStage('posted');
+    } catch (err) {
+      console.error('[compose] addPost failed', err);
+      setSubmitError(err instanceof Error ? err.message : 'Could not post. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const finish = () => router.back();
@@ -67,6 +83,7 @@ export default function ComposeScreen() {
 
   return (
     <ComposeForm
+      pseudonym={profile?.pseudonym ?? '…'}
       type={type}
       onChangeType={setType}
       text={text}
@@ -77,6 +94,8 @@ export default function ComposeScreen() {
       onChangeCustomRoom={setCustomRoom}
       isCustomRoom={isCustomRoom}
       canSubmit={canSubmit}
+      isSubmitting={isSubmitting}
+      submitError={submitError}
       onSubmit={submit}
       onCancel={finish}
     />
@@ -84,6 +103,7 @@ export default function ComposeScreen() {
 }
 
 type ComposeFormProps = {
+  pseudonym: string;
   type: PostType;
   onChangeType: (type: PostType) => void;
   text: string;
@@ -94,11 +114,14 @@ type ComposeFormProps = {
   onChangeCustomRoom: (room: string) => void;
   isCustomRoom: boolean;
   canSubmit: boolean;
+  isSubmitting: boolean;
+  submitError: string | null;
   onSubmit: () => void;
   onCancel: () => void;
 };
 
 function ComposeForm({
+  pseudonym,
   type,
   onChangeType,
   text,
@@ -109,6 +132,8 @@ function ComposeForm({
   onChangeCustomRoom,
   isCustomRoom,
   canSubmit,
+  isSubmitting,
+  submitError,
   onSubmit,
   onCancel,
 }: ComposeFormProps) {
@@ -158,7 +183,7 @@ function ComposeForm({
                 'A small win, a kind moment, something that got you through. Gratitude posts give everyone else a breather.'
               ) : (
                 <>
-                  You'll post as <ThemedText type="smallBold" themeColor="primary">{MY_NAME}</ThemedText> —
+                  You'll post as <ThemedText type="smallBold" themeColor="primary">{pseudonym}</ThemedText> —
                   never your real name. Your words fade in 7 days.
                 </>
               )}
@@ -222,6 +247,12 @@ function ComposeForm({
               {text.length}/1000
             </ThemedText>
 
+            {submitError && (
+              <ThemedText type="small" themeColor="gold" style={styles.errorText}>
+                {submitError}
+              </ThemedText>
+            )}
+
             <Pressable
               onPress={onSubmit}
               disabled={!canSubmit}
@@ -229,7 +260,9 @@ function ComposeForm({
                 styles.submitBtn,
                 { backgroundColor: accent, opacity: canSubmit ? (pressed ? 0.85 : 1) : 0.4 },
               ]}>
-              <Text style={styles.submitBtnText}>Share as {MY_NAME}</Text>
+              <Text style={styles.submitBtnText}>
+                {isSubmitting ? 'Sharing…' : `Share as ${pseudonym}`}
+              </Text>
             </Pressable>
 
             <ThemedText type="small" themeColor="textSecondary" style={styles.footnote}>
@@ -431,6 +464,10 @@ const styles = StyleSheet.create({
   footnote: {
     textAlign: 'center',
     fontSize: 12,
+  },
+  errorText: {
+    textAlign: 'center',
+    fontSize: 12.5,
   },
   crisisCard: {
     borderWidth: 1.5,

@@ -24,8 +24,10 @@ export default function PostDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { posts, react, addReply } = usePosts();
   const [draft, setDraft] = useState('');
+  const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
 
-  const post = posts.find((p) => String(p.id) === id);
+  const post = posts.find((p) => p.id === id);
 
   if (!post) {
     return (
@@ -37,12 +39,22 @@ export default function PostDetailScreen() {
     );
   }
 
-  const canSend = draft.trim().length > 0;
+  const canReply = post.status === 'approved';
+  const canSend = !isSending && canReply && draft.trim().length > 0;
 
-  const sendReply = () => {
+  const sendReply = async () => {
     if (!canSend) return;
-    addReply(post.id, draft.trim());
-    setDraft('');
+    setIsSending(true);
+    setSendError(null);
+    try {
+      await addReply(post.id, draft.trim());
+      setDraft('');
+    } catch (err) {
+      console.error('[post detail] addReply failed', err);
+      setSendError(err instanceof Error ? err.message : 'Could not send that. Please try again.');
+    } finally {
+      setIsSending(false);
+    }
   };
 
   return (
@@ -78,9 +90,22 @@ export default function PostDetailScreen() {
                   ]}>
                   <Text style={[styles.commentText, { color: theme.text }]}>{comment.text}</Text>
                   <View style={styles.commentFoot}>
-                    <ThemedText type="small" themeColor="textSecondary" style={styles.commentName}>
-                      {comment.name}
-                    </ThemedText>
+                    <View style={styles.commentAuthorRow}>
+                      <ThemedText type="small" themeColor="textSecondary" style={styles.commentName}>
+                        {comment.name}
+                      </ThemedText>
+                      {comment.status !== 'approved' && (
+                        <View
+                          style={[
+                            styles.reviewBadge,
+                            { borderColor: theme.gold, backgroundColor: theme.backgroundSelected },
+                          ]}>
+                          <ThemedText type="small" themeColor="gold" style={styles.reviewBadgeText}>
+                            Gently reviewing
+                          </ThemedText>
+                        </View>
+                      )}
+                    </View>
                     <ThemedText type="small" themeColor="textSecondary">
                       🫂 {comment.reactions}
                     </ThemedText>
@@ -90,31 +115,50 @@ export default function PostDetailScreen() {
             </View>
           </ScrollView>
 
-          <View
-            style={[
-              styles.composer,
-              { borderTopColor: theme.cardBorder, backgroundColor: theme.background },
-            ]}>
-            <TextInput
-              style={[styles.input, { borderColor: theme.cardBorder, color: theme.text }]}
-              placeholder="Say something kind. It matters more than you think."
-              placeholderTextColor={theme.textSecondary}
-              value={draft}
-              onChangeText={setDraft}
-              multiline
-            />
-            <Pressable
-              onPress={sendReply}
-              disabled={!canSend}
-              style={({ pressed }) => [
-                styles.sendBtn,
-                { backgroundColor: theme.primary, opacity: canSend ? (pressed ? 0.85 : 1) : 0.4 },
+          {canReply ? (
+            <View
+              style={[
+                styles.composer,
+                { borderTopColor: theme.cardBorder, backgroundColor: theme.background },
               ]}>
-              <ThemedText type="smallBold" style={styles.sendBtnText}>
-                Send comfort
+              {sendError && (
+                <ThemedText type="small" themeColor="gold" style={styles.sendError}>
+                  {sendError}
+                </ThemedText>
+              )}
+              <View style={styles.composerRow}>
+                <TextInput
+                  style={[styles.input, { borderColor: theme.cardBorder, color: theme.text }]}
+                  placeholder="Say something kind. It matters more than you think."
+                  placeholderTextColor={theme.textSecondary}
+                  value={draft}
+                  onChangeText={setDraft}
+                  multiline
+                />
+                <Pressable
+                  onPress={sendReply}
+                  disabled={!canSend}
+                  style={({ pressed }) => [
+                    styles.sendBtn,
+                    { backgroundColor: theme.primary, opacity: canSend ? (pressed ? 0.85 : 1) : 0.4 },
+                  ]}>
+                  <ThemedText type="smallBold" style={styles.sendBtnText}>
+                    {isSending ? '…' : 'Send comfort'}
+                  </ThemedText>
+                </Pressable>
+              </View>
+            </View>
+          ) : (
+            <View
+              style={[
+                styles.composer,
+                { borderTopColor: theme.cardBorder, backgroundColor: theme.background },
+              ]}>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.pendingNote}>
+                Replies open once this post has been reviewed.
               </ThemedText>
-            </Pressable>
-          </View>
+            </View>
+          )}
         </KeyboardAvoidingView>
       </SafeAreaView>
     </ThemedView>
@@ -168,17 +212,42 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  commentAuthorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+    flexShrink: 1,
+  },
   commentName: {
     fontStyle: 'italic',
   },
+  reviewBadge: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 1,
+  },
+  reviewBadgeText: {
+    fontSize: 10.5,
+  },
   composer: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: Spacing.two,
+    gap: Spacing.one,
     borderTopWidth: 1,
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.two,
+  },
+  composerRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: Spacing.two,
+  },
+  sendError: {
+    fontSize: 12,
+  },
+  pendingNote: {
+    textAlign: 'center',
+    paddingVertical: Spacing.two,
   },
   input: {
     flex: 1,

@@ -1,11 +1,13 @@
-import type { Comment, Post } from '@/constants/posts';
+import type { Comment, Post, ReactionKey } from '@/constants/posts';
 import { supabase } from '@/lib/supabase';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 // Reads from the *_public views (see docs/supabase-schema.sql), not the raw
 // tables — those views already apply the same "approved + unexpired, or
-// yours" visibility rule and leave out the hidden author id column.
+// yours" visibility rule and leave out the hidden author id column. Because
+// of that same rule, your own pending/crisis posts come back here too, not
+// just approved ones.
 export async function fetchFeed(): Promise<Post[]> {
   const { data: burdens, error } = await supabase
     .from('burdens_public')
@@ -17,24 +19,40 @@ export async function fetchFeed(): Promise<Post[]> {
 
   const burdenIds = burdens.map((b) => b.id);
 
-  const [{ data: counts, error: countsError }, { data: comforts, error: comfortsError }] =
-    await Promise.all([
-      supabase.from('burden_reaction_counts').select('*').in('burden_id', burdenIds),
-      supabase
-        .from('comforts_public')
-        .select('*')
-        .in('burden_id', burdenIds)
-        .order('created_at', { ascending: true }),
-    ]);
+  const [
+    { data: counts, error: countsError },
+    { data: comforts, error: comfortsError },
+    { data: myReactions, error: reactionsError },
+  ] = await Promise.all([
+    supabase.from('burden_reaction_counts').select('*').in('burden_id', burdenIds),
+    supabase
+      .from('comforts_public')
+      .select('*')
+      .in('burden_id', burdenIds)
+      .order('created_at', { ascending: true }),
+    // reactions' own RLS only ever returns the signed-in user's rows, so
+    // this is already scoped to "my reactions" without filtering by user_id.
+    supabase.from('reactions').select('burden_id, kind').in('burden_id', burdenIds),
+  ]);
 
   if (countsError) throw countsError;
   if (comfortsError) throw comfortsError;
+  if (reactionsError) throw reactionsError;
 
   const countsByBurden = new Map((counts ?? []).map((row) => [row.burden_id, row]));
+  const myReactionByBurden = new Map(
+    (myReactions ?? []).map((row) => [row.burden_id, row.kind as ReactionKey])
+  );
   const commentsByBurden = new Map<string, Comment[]>();
   for (const comfort of comforts ?? []) {
     const list = commentsByBurden.get(comfort.burden_id) ?? [];
-    list.push({ id: comfort.id, name: comfort.author_pseudonym, text: comfort.body, reactions: 0 });
+    list.push({
+      id: comfort.id,
+      name: comfort.author_pseudonym,
+      text: comfort.body,
+      reactions: 0,
+      status: comfort.status,
+    });
     commentsByBurden.set(comfort.burden_id, list);
   }
 
@@ -52,14 +70,13 @@ export async function fetchFeed(): Promise<Post[]> {
       name: burden.author_pseudonym,
       aura: [burden.author_aura_start, burden.author_aura_end],
       text: burden.body,
+      status: burden.status,
       reactions: {
         hug: reactionCounts?.hug_count ?? 0,
         heart: reactionCounts?.heart_count ?? 0,
         care: reactionCounts?.care_count ?? 0,
       },
-      // We don't fetch each user's own reaction yet — reacting still only
-      // updates local state for now, same as replying and composing.
-      myReaction: null,
+      myReaction: myReactionByBurden.get(burden.id) ?? null,
       echoes: 0,
       daysLeft,
       comments: commentsByBurden.get(burden.id) ?? [],

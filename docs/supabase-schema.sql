@@ -47,15 +47,25 @@ create table if not exists public.burdens (
 create index if not exists burdens_feed_idx on public.burdens (status, expires_at);
 create index if not exists burdens_author_idx on public.burdens (author_id);
 
--- 3. COMFORTS — replies to a burden.
+-- 3. COMFORTS — replies to a burden. Same "pending until reviewed" pattern
+--    as burdens, so a reply is not just always public immediately.
 create table if not exists public.comforts (
   id uuid primary key default gen_random_uuid(),
   burden_id uuid not null references public.burdens (id) on delete cascade,
   author_id uuid references public.profiles (id) on delete set null,
   author_pseudonym text not null,
   body text not null check (char_length(body) between 1 and 1000),
+  status text not null default 'pending' check (status in ('pending', 'approved', 'blocked')),
   created_at timestamptz not null default now()
 );
+
+-- `create table if not exists` above only helps on a fresh install — it
+-- silently does nothing if `comforts` already exists without this column
+-- (like it will if you ran an earlier version of this script). This line
+-- adds the column either way, so the script stays safe to re-run.
+alter table public.comforts
+  add column if not exists status text not null default 'pending'
+    check (status in ('pending', 'approved', 'blocked'));
 
 create index if not exists comforts_burden_idx on public.comforts (burden_id);
 
@@ -169,27 +179,35 @@ create policy "burdens: delete your own"
   using (author_id = auth.uid());
 
 -- comforts
+-- Your own reply is visible to you regardless of status (so it doesn't
+-- feel like it vanished); everyone else's replies need status='approved'
+-- and a still-visible parent post.
 drop policy if exists "comforts: read replies on posts you can see" on public.comforts;
 create policy "comforts: read replies on posts you can see"
   on public.comforts for select
   using (
     author_id = auth.uid()
-    or exists (
-      select 1 from public.burdens b
-      where b.id = comforts.burden_id
-        and (
-          (b.status = 'approved' and b.expires_at > now())
-          or b.author_id = auth.uid()
-        )
+    or (
+      status = 'approved'
+      and exists (
+        select 1 from public.burdens b
+        where b.id = comforts.burden_id
+          and (
+            (b.status = 'approved' and b.expires_at > now())
+            or b.author_id = auth.uid()
+          )
+      )
     )
   );
 
--- You can only reply to a post that is actually live in the public feed.
+-- You can only reply to a post that is actually live in the public feed,
+-- and can't self-approve your reply.
 drop policy if exists "comforts: insert your own reply on a visible post" on public.comforts;
 create policy "comforts: insert your own reply on a visible post"
   on public.comforts for insert
   with check (
     author_id = auth.uid()
+    and status = 'pending'
     and exists (
       select 1 from public.burdens b
       where b.id = burden_id
@@ -198,11 +216,14 @@ create policy "comforts: insert your own reply on a visible post"
     )
   );
 
+-- You can edit your own reply only while it's still pending, and an edit
+-- can't smuggle in a status change either.
 drop policy if exists "comforts: edit your own" on public.comforts;
-create policy "comforts: edit your own"
+drop policy if exists "comforts: edit your own while still pending" on public.comforts;
+create policy "comforts: edit your own while still pending"
   on public.comforts for update
-  using (author_id = auth.uid())
-  with check (author_id = auth.uid());
+  using (author_id = auth.uid() and status = 'pending')
+  with check (author_id = auth.uid() and status = 'pending');
 
 drop policy if exists "comforts: delete your own" on public.comforts;
 create policy "comforts: delete your own"
@@ -306,7 +327,7 @@ from public.burdens;
 
 create or replace view public.comforts_public
 with (security_invoker = true) as
-select id, burden_id, author_pseudonym, body, created_at
+select id, burden_id, author_pseudonym, body, status, created_at
 from public.comforts;
 
 -- No security_invoker here, on purpose: this view needs to see every

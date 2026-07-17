@@ -55,10 +55,20 @@ export function PostCard({ post, onReact, expanded = false }: PostCardProps) {
             </ThemedText>
           </View>
         </View>
-        <View style={[styles.fadeBadge, { borderColor: theme.cardBorder }]}>
-          <ThemedText type="small" themeColor="textSecondary">
-            {post.daysLeft}d
-          </ThemedText>
+        <View style={styles.badgeGroup}>
+          {post.status !== 'approved' && (
+            <View
+              style={[styles.reviewBadge, { borderColor: theme.gold, backgroundColor: theme.backgroundSelected }]}>
+              <ThemedText type="small" themeColor="gold" style={styles.reviewBadgeText}>
+                Gently reviewing
+              </ThemedText>
+            </View>
+          )}
+          <View style={[styles.fadeBadge, { borderColor: theme.cardBorder }]}>
+            <ThemedText type="small" themeColor="textSecondary">
+              {post.daysLeft}d
+            </ThemedText>
+          </View>
         </View>
       </View>
 
@@ -147,11 +157,25 @@ const styles = StyleSheet.create({
     height: 34,
     borderRadius: 17,
   },
+  badgeGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.one,
+  },
   fadeBadge: {
     borderWidth: 1,
     borderRadius: Spacing.three,
     paddingHorizontal: Spacing.two,
     paddingVertical: Spacing.half,
+  },
+  reviewBadge: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 1,
+  },
+  reviewBadgeText: {
+    fontSize: 10.5,
   },
   body: {
     fontSize: 15.5,

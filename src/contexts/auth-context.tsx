@@ -4,8 +4,14 @@ import { createContext, useContext, useEffect, useState, type PropsWithChildren 
 import { generatePseudonym } from '@/lib/pseudonym';
 import { supabase } from '@/lib/supabase';
 
+export type Profile = {
+  pseudonym: string;
+  aura: [string, string];
+};
+
 type AuthContextValue = {
   session: Session | null;
+  profile: Profile | null;
   isReady: boolean;
   error: string | null;
 };
@@ -22,11 +28,12 @@ function logSupabaseError(step: string, error: unknown) {
 
 // If this user has never signed in on this device before, create their
 // profiles row now — a fresh pseudonym and aura, generated once and then
-// reused for every post they ever make.
-async function ensureProfile(userId: string) {
+// reused for every post they ever make. Either way, return it, so the rest
+// of the app knows who to post as.
+async function ensureProfile(userId: string): Promise<Profile> {
   const { data: existing, error: lookupError } = await supabase
     .from('profiles')
-    .select('id')
+    .select('pseudonym, aura_start, aura_end')
     .eq('id', userId)
     .maybeSingle();
 
@@ -35,8 +42,8 @@ async function ensureProfile(userId: string) {
     throw lookupError;
   }
   if (existing) {
-    console.log('[auth] profile already exists for', userId);
-    return;
+    console.log('[auth] profile already exists for', userId, existing.pseudonym);
+    return { pseudonym: existing.pseudonym, aura: [existing.aura_start, existing.aura_end] };
   }
 
   const { pseudonym, aura } = generatePseudonym();
@@ -55,10 +62,12 @@ async function ensureProfile(userId: string) {
   }
 
   console.log('[auth] profile created');
+  return { pseudonym, aura };
 }
 
 export function AuthProvider({ children }: PropsWithChildren) {
   const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
   const [isReady, setIsReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,12 +96,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
           console.log('[auth] signed in as', activeSession?.user.id);
         }
 
+        let activeProfile: Profile | null = null;
         if (activeSession) {
-          await ensureProfile(activeSession.user.id);
+          activeProfile = await ensureProfile(activeSession.user.id);
         }
 
         if (isMounted) {
           setSession(activeSession);
+          setProfile(activeProfile);
           setIsReady(true);
         }
       } catch (err) {
@@ -117,7 +128,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
     };
   }, []);
 
-  return <AuthContext.Provider value={{ session, isReady, error }}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={{ session, profile, isReady, error }}>{children}</AuthContext.Provider>
+  );
 }
 
 export function useAuth() {

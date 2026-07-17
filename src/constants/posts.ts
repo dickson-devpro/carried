@@ -4,11 +4,15 @@
 
 export type ReactionKey = 'hug' | 'heart' | 'care';
 
+export type PostStatus = 'pending' | 'approved' | 'blocked' | 'crisis';
+export type CommentStatus = 'pending' | 'approved' | 'blocked';
+
 export type Comment = {
   id: string;
   name: string;
   text: string;
   reactions: number;
+  status: CommentStatus;
 };
 
 export type Post = {
@@ -18,6 +22,7 @@ export type Post = {
   name: string;
   aura: [string, string];
   text: string;
+  status: PostStatus;
   reactions: Record<ReactionKey, number>;
   myReaction: ReactionKey | null;
   echoes: number;
@@ -40,9 +45,6 @@ export const FILTER_CHIPS = [
   'Loneliness',
   'Work',
 ];
-
-export const MY_NAME = 'Kind Compass';
-export const MY_AURA: [string, string] = ['#E9E3FB', '#C9B8F0'];
 
 export const BURDEN_ROOMS = [
   'Grief',
