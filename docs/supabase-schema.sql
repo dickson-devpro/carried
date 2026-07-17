@@ -2,12 +2,13 @@
 -- CARRIED — Supabase schema, matching docs/carried-final.jsx
 -- Paste this whole file into Supabase → SQL Editor → New query → Run.
 --
--- Safe to re-run top to bottom any number of times: every CREATE TABLE,
--- INDEX, TRIGGER, and VIEW below is written to skip-or-replace instead of
--- erroring if the object already exists, and every POLICY is dropped first
--- if present, then recreated. Re-running does NOT alter an existing table's
--- columns/constraints if the table is already there with a different shape
--- — this is "safe to retry," not a migration tool.
+-- Safe to re-run top to bottom any number of times: every CREATE TABLE and
+-- INDEX below is written to skip instead of erroring if the object already
+-- exists, every VIEW and POLICY is dropped first if present then recreated,
+-- and CREATE OR REPLACE is used for the trigger function. Re-running does
+-- NOT alter an existing table's columns/constraints if the table is already
+-- there with a different shape — this is "safe to retry," not a migration
+-- tool.
 -- ============================================================================
 
 -- ---------------------------------------------------------------------------
@@ -48,14 +49,15 @@ create index if not exists burdens_feed_idx on public.burdens (status, expires_a
 create index if not exists burdens_author_idx on public.burdens (author_id);
 
 -- 3. COMFORTS — replies to a burden. Same "pending until reviewed" pattern
---    as burdens, so a reply is not just always public immediately.
+--    as burdens, so a reply is not just always public immediately. A reply
+--    can be classified 'crisis' too, same as a burden — see moderate-content.
 create table if not exists public.comforts (
   id uuid primary key default gen_random_uuid(),
   burden_id uuid not null references public.burdens (id) on delete cascade,
   author_id uuid references public.profiles (id) on delete set null,
   author_pseudonym text not null,
   body text not null check (char_length(body) between 1 and 1000),
-  status text not null default 'pending' check (status in ('pending', 'approved', 'blocked')),
+  status text not null default 'pending' check (status in ('pending', 'approved', 'blocked', 'crisis')),
   created_at timestamptz not null default now()
 );
 
@@ -65,7 +67,15 @@ create table if not exists public.comforts (
 -- adds the column either way, so the script stays safe to re-run.
 alter table public.comforts
   add column if not exists status text not null default 'pending'
-    check (status in ('pending', 'approved', 'blocked'));
+    check (status in ('pending', 'approved', 'blocked', 'crisis'));
+
+-- Widens an already-existing status column's allowed values to include
+-- 'crisis' (Postgres names an inline column CHECK "{table}_{column}_check"
+-- by default, so this reliably targets the constraint from either of the
+-- two statements above, on a fresh install or an upgrade).
+alter table public.comforts drop constraint if exists comforts_status_check;
+alter table public.comforts
+  add constraint comforts_status_check check (status in ('pending', 'approved', 'blocked', 'crisis'));
 
 create index if not exists comforts_burden_idx on public.comforts (burden_id);
 
@@ -316,16 +326,24 @@ create trigger burdens_flag_crisis
 -- that would reveal an author's or reactor's real account id.
 -- ---------------------------------------------------------------------------
 
+-- `create or replace view` can only ever ADD a column at the end of the
+-- list — it errors if a column moves position or changes name, which is
+-- exactly what happened when `status` got inserted before `created_at`
+-- here. `drop view if exists` + `create view` has no such restriction, so
+-- these are safe to reorder or change freely in the future.
+
 -- security_invoker = true → runs as the calling user, so it still obeys
 -- burdens' own RLS. Just leaves author_id off the result.
-create or replace view public.burdens_public
+drop view if exists public.burdens_public;
+create view public.burdens_public
 with (security_invoker = true) as
 select
   id, type, room, author_pseudonym, author_aura_start, author_aura_end,
   body, status, created_at, expires_at
 from public.burdens;
 
-create or replace view public.comforts_public
+drop view if exists public.comforts_public;
+create view public.comforts_public
 with (security_invoker = true) as
 select id, burden_id, author_pseudonym, body, status, created_at
 from public.comforts;
@@ -333,7 +351,8 @@ from public.comforts;
 -- No security_invoker here, on purpose: this view needs to see every
 -- user's reaction rows to add up true totals, not just the querying
 -- user's own row. It only ever returns numbers, never who reacted.
-create or replace view public.burden_reaction_counts as
+drop view if exists public.burden_reaction_counts;
+create view public.burden_reaction_counts as
 select
   burden_id,
   count(*) filter (where kind = 'hug') as hug_count,

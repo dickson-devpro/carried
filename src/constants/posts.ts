@@ -5,7 +5,7 @@
 export type ReactionKey = 'hug' | 'heart' | 'care';
 
 export type PostStatus = 'pending' | 'approved' | 'blocked' | 'crisis';
-export type CommentStatus = 'pending' | 'approved' | 'blocked';
+export type CommentStatus = 'pending' | 'approved' | 'blocked' | 'crisis';
 
 export type Comment = {
   id: string;
