@@ -41,6 +41,17 @@ export const FILTER_CHIPS = [
 ];
 
 export const MY_NAME = 'Kind Compass';
+export const MY_AURA: [string, string] = ['#E9E3FB', '#C9B8F0'];
+
+export const BURDEN_ROOMS = [
+  'Grief',
+  'Money stress',
+  'Loneliness',
+  'New parents',
+  'Health worries',
+  'Work',
+  'Something else…',
+];
 
 export const SEED_POSTS: Post[] = [
   {

@@ -2,10 +2,19 @@ import { createContext, useContext, useMemo, useState, type PropsWithChildren } 
 
 import { MY_NAME, SEED_POSTS, type Post, type ReactionKey } from '@/constants/posts';
 
+type NewPostInput = {
+  type: Post['type'];
+  room: string;
+  name: string;
+  aura: [string, string];
+  text: string;
+};
+
 type PostsContextValue = {
   posts: Post[];
   react: (postId: number, key: ReactionKey) => void;
   addReply: (postId: number, text: string) => void;
+  addPost: (input: NewPostInput) => void;
 };
 
 const PostsContext = createContext<PostsContextValue | null>(null);
@@ -39,7 +48,26 @@ export function PostsProvider({ children }: PropsWithChildren) {
     );
   };
 
-  const value = useMemo(() => ({ posts, react, addReply }), [posts]);
+  const addPost = (input: NewPostInput) => {
+    setPosts((prev) => [
+      {
+        id: Date.now(),
+        type: input.type,
+        room: input.room,
+        name: input.name,
+        aura: input.aura,
+        text: input.text,
+        reactions: { hug: 0, heart: 0, care: 0 },
+        myReaction: null,
+        echoes: 0,
+        daysLeft: 7,
+        comments: [],
+      },
+      ...prev,
+    ]);
+  };
+
+  const value = useMemo(() => ({ posts, react, addReply, addPost }), [posts]);
 
   return <PostsContext.Provider value={value}>{children}</PostsContext.Provider>;
 }
