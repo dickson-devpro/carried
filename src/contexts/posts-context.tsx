@@ -1,6 +1,7 @@
-import { createContext, useContext, useMemo, useState, type PropsWithChildren } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
 
-import { MY_NAME, SEED_POSTS, type Post, type ReactionKey } from '@/constants/posts';
+import { MY_NAME, type Post, type ReactionKey } from '@/constants/posts';
+import { fetchFeed } from '@/lib/feed';
 
 type NewPostInput = {
   type: Post['type'];
@@ -12,17 +13,44 @@ type NewPostInput = {
 
 type PostsContextValue = {
   posts: Post[];
-  react: (postId: number, key: ReactionKey) => void;
-  addReply: (postId: number, text: string) => void;
+  isLoading: boolean;
+  loadError: string | null;
+  react: (postId: string, key: ReactionKey) => void;
+  addReply: (postId: string, text: string) => void;
   addPost: (input: NewPostInput) => void;
 };
 
 const PostsContext = createContext<PostsContextValue | null>(null);
 
 export function PostsProvider({ children }: PropsWithChildren) {
-  const [posts, setPosts] = useState<Post[]>(SEED_POSTS);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const react = (postId: number, key: ReactionKey) => {
+  useEffect(() => {
+    let isMounted = true;
+
+    fetchFeed()
+      .then((fetched) => {
+        if (isMounted) setPosts(fetched);
+      })
+      .catch((err) => {
+        if (isMounted) setLoadError(err instanceof Error ? err.message : 'Could not load the feed.');
+      })
+      .finally(() => {
+        if (isMounted) setIsLoading(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Reacting, replying, and composing below only update this local list for
+  // now — they don't write to Supabase yet. Only the initial feed read is
+  // wired up so far.
+
+  const react = (postId: string, key: ReactionKey) => {
     setPosts((prev) =>
       prev.map((p) => {
         if (p.id !== postId) return p;
@@ -38,11 +66,14 @@ export function PostsProvider({ children }: PropsWithChildren) {
     );
   };
 
-  const addReply = (postId: number, text: string) => {
+  const addReply = (postId: string, text: string) => {
     setPosts((prev) =>
       prev.map((p) =>
         p.id === postId
-          ? { ...p, comments: [...p.comments, { id: Date.now(), name: MY_NAME, text, reactions: 0 }] }
+          ? {
+              ...p,
+              comments: [...p.comments, { id: String(Date.now()), name: MY_NAME, text, reactions: 0 }],
+            }
           : p
       )
     );
@@ -51,7 +82,7 @@ export function PostsProvider({ children }: PropsWithChildren) {
   const addPost = (input: NewPostInput) => {
     setPosts((prev) => [
       {
-        id: Date.now(),
+        id: String(Date.now()),
         type: input.type,
         room: input.room,
         name: input.name,
@@ -67,7 +98,10 @@ export function PostsProvider({ children }: PropsWithChildren) {
     ]);
   };
 
-  const value = useMemo(() => ({ posts, react, addReply, addPost }), [posts]);
+  const value = useMemo(
+    () => ({ posts, isLoading, loadError, react, addReply, addPost }),
+    [posts, isLoading, loadError]
+  );
 
   return <PostsContext.Provider value={value}>{children}</PostsContext.Provider>;
 }

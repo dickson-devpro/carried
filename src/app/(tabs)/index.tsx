@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { PostCard } from '@/components/post-card';
@@ -18,7 +18,7 @@ const todayLabel = new Date().toLocaleDateString('en-GB', {
 
 export default function TodayScreen() {
   const theme = useTheme();
-  const { posts, react } = usePosts();
+  const { posts, isLoading, loadError, react } = usePosts();
   const [filter, setFilter] = useState<string>(FILTER_CHIPS[0]);
   const [awayDismissed, setAwayDismissed] = useState(false);
 
@@ -107,22 +107,48 @@ export default function TodayScreen() {
             </ThemedText>
           </View>
 
-          <ThemedText type="small" themeColor="textSecondary" style={styles.editionLabel}>
-            TODAY'S EDITION · {visiblePosts.length} PEOPLE TO HOLD
-          </ThemedText>
+          {isLoading ? (
+            <View style={styles.statusBlock}>
+              <ActivityIndicator color={theme.primary} />
+            </View>
+          ) : loadError ? (
+            <View style={styles.statusBlock}>
+              <ThemedText type="smallBold" style={styles.statusText}>
+                Couldn't load today's edition
+              </ThemedText>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.statusText}>
+                {loadError}
+              </ThemedText>
+            </View>
+          ) : posts.length === 0 ? (
+            <View style={styles.statusBlock}>
+              <ThemedText type="smallBold" style={styles.statusText}>
+                Nothing here yet
+              </ThemedText>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.statusText}>
+                Be the first to share something today.
+              </ThemedText>
+            </View>
+          ) : (
+            <>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.editionLabel}>
+                TODAY'S EDITION · {visiblePosts.length} PEOPLE TO HOLD
+              </ThemedText>
 
-          <View style={styles.postList}>
-            {visiblePosts.map((post) => (
-              <PostCard key={post.id} post={post} onReact={react} />
-            ))}
-          </View>
+              <View style={styles.postList}>
+                {visiblePosts.map((post) => (
+                  <PostCard key={post.id} post={post} onReact={react} />
+                ))}
+              </View>
 
-          <View style={styles.endCard}>
-            <ThemedText type="smallBold">That's today's edition</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary" style={styles.endText}>
-              {visiblePosts.length} people, all held. A fresh edition arrives tomorrow morning.
-            </ThemedText>
-          </View>
+              <View style={styles.endCard}>
+                <ThemedText type="smallBold">That's today's edition</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary" style={styles.endText}>
+                  {visiblePosts.length} people, all held. A fresh edition arrives tomorrow morning.
+                </ThemedText>
+              </View>
+            </>
+          )}
         </ScrollView>
       </SafeAreaView>
     </ThemedView>
@@ -210,6 +236,14 @@ const styles = StyleSheet.create({
   },
   postList: {
     gap: Spacing.three,
+  },
+  statusBlock: {
+    alignItems: 'center',
+    gap: Spacing.one,
+    paddingVertical: Spacing.five,
+  },
+  statusText: {
+    textAlign: 'center',
   },
   endCard: {
     alignItems: 'center',

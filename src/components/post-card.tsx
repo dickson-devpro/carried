@@ -12,7 +12,7 @@ const LONG_TEXT_THRESHOLD = 220;
 
 type PostCardProps = {
   post: Post;
-  onReact: (postId: number, key: ReactionKey) => void;
+  onReact: (postId: string, key: ReactionKey) => void;
   /** Full, non-tappable view used on the post detail screen. */
   expanded?: boolean;
 };
@@ -27,7 +27,7 @@ export function PostCard({ post, onReact, expanded = false }: PostCardProps) {
   const clamp = !expanded && post.text.length > LONG_TEXT_THRESHOLD;
 
   const openPost = () => {
-    router.push({ pathname: '/post/[id]', params: { id: String(post.id) } });
+    router.push({ pathname: '/post/[id]', params: { id: post.id } });
   };
 
   return (
