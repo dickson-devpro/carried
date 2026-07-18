@@ -93,16 +93,47 @@ create table if not exists public.reactions (
 
 create index if not exists reactions_burden_idx on public.reactions (burden_id);
 
--- 5. REPORTS — flag a post for moderator review. Only visible to the
---    person who filed it; there's no moderator role yet.
+-- 5. REPORTS — flag a burden or a reply for moderator review. Exactly one
+--    of burden_id/comfort_id is set (enforced below). Only visible to the
+--    person who filed it — there's no moderator role; you review these
+--    yourself via admin_review_queue (see Phase 5).
 create table if not exists public.reports (
   id uuid primary key default gen_random_uuid(),
-  burden_id uuid not null references public.burdens (id) on delete cascade,
+  burden_id uuid references public.burdens (id) on delete cascade,
+  comfort_id uuid references public.comforts (id) on delete cascade,
   reporter_id uuid not null references public.profiles (id) on delete cascade,
-  reason text check (char_length(reason) <= 500),
+  reason text check (reason is null or reason in ('unkind', 'identifying info', 'spam', 'worried about them')),
   created_at timestamptz not null default now(),
-  unique (burden_id, reporter_id)
+  constraint reports_target_check check (
+    (burden_id is not null and comfort_id is null) or (burden_id is null and comfort_id is not null)
+  )
 );
+
+-- Upgrades an already-existing reports table (burden-only, free-text reason)
+-- from an earlier version of this script to the shape above.
+alter table public.reports alter column burden_id drop not null;
+alter table public.reports add column if not exists comfort_id uuid references public.comforts (id) on delete cascade;
+alter table public.reports drop constraint if exists reports_target_check;
+alter table public.reports add constraint reports_target_check check (
+  (burden_id is not null and comfort_id is null) or (burden_id is null and comfort_id is not null)
+);
+alter table public.reports drop constraint if exists reports_reason_check;
+alter table public.reports add constraint reports_reason_check
+  check (reason is null or reason in ('unkind', 'identifying info', 'spam', 'worried about them'));
+
+-- One report per person per piece of content. Two PARTIAL unique indexes,
+-- not one UNIQUE(burden_id, comfort_id, reporter_id) — exactly one of
+-- burden_id/comfort_id is ever set, and Postgres treats every NULL as
+-- distinct from every other NULL, so a plain unique constraint wouldn't
+-- actually stop duplicate comfort reports (they'd all just share
+-- burden_id = NULL, which never counts as a match). The app also treats a
+-- duplicate-key error here as a success, not a failure — see reportPost /
+-- reportComment in posts-context.tsx.
+alter table public.reports drop constraint if exists reports_burden_id_reporter_id_key;
+drop index if exists reports_unique_burden;
+create unique index reports_unique_burden on public.reports (burden_id, reporter_id) where burden_id is not null;
+drop index if exists reports_unique_comfort;
+create unique index reports_unique_comfort on public.reports (comfort_id, reporter_id) where comfort_id is not null;
 
 -- 6. BLOCKS — hide one pseudonym's future posts from your own feed.
 create table if not exists public.blocks (
@@ -190,8 +221,8 @@ create policy "burdens: delete your own"
 
 -- comforts
 -- Your own reply is visible to you regardless of status (so it doesn't
--- feel like it vanished); everyone else's replies need status='approved'
--- and a still-visible parent post.
+-- feel like it vanished); everyone else's replies need status='approved',
+-- a still-visible parent post, and an author you haven't blocked.
 drop policy if exists "comforts: read replies on posts you can see" on public.comforts;
 create policy "comforts: read replies on posts you can see"
   on public.comforts for select
@@ -206,6 +237,10 @@ create policy "comforts: read replies on posts you can see"
             (b.status = 'approved' and b.expires_at > now())
             or b.author_id = auth.uid()
           )
+      )
+      and not exists (
+        select 1 from public.blocks bl
+        where bl.blocker_id = auth.uid() and bl.blocked_id = comforts.author_id
       )
     )
   );
@@ -290,11 +325,13 @@ create policy "blocks: remove your own"
   using (blocker_id = auth.uid());
 
 -- ---------------------------------------------------------------------------
--- PHASE 4 — server-side crisis check. Re-checks crisis language no matter
--- how the row was written (your app, a raw API call, anything), and forces
--- the post to 'crisis' status so it can never appear in the public feed —
--- even if someone bypasses the app's own check entirely.
+-- PHASE 4 — FUNCTIONS AND TRIGGERS.
 -- ---------------------------------------------------------------------------
+
+-- Server-side crisis check. Re-checks crisis language no matter how the row
+-- was written (your app, a raw API call, anything), and forces the post to
+-- 'crisis' status so it can never appear in the public feed — even if
+-- someone bypasses the app's own check entirely.
 create or replace function public.flag_crisis_content()
 returns trigger
 language plpgsql
@@ -319,6 +356,91 @@ drop trigger if exists burdens_flag_crisis on public.burdens;
 create trigger burdens_flag_crisis
   before insert or update on public.burdens
   for each row execute function public.flag_crisis_content();
+
+-- Blocking, without ever telling the client an author's real account id.
+-- The client only ever knows a burden_id or comfort_id (the content it can
+-- already see); this function looks up THAT content's author internally
+-- (security definer bypasses the burdens_public/comforts_public views that
+-- deliberately hide author_id) and blocks them. Pass exactly one of the two
+-- ids. ON CONFLICT DO NOTHING makes blocking someone twice a harmless no-op,
+-- same principle as the report de-duplication above.
+create or replace function public.block_author_of(
+  target_burden_id uuid default null,
+  target_comfort_id uuid default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  target_author_id uuid;
+begin
+  if target_burden_id is not null then
+    select author_id into target_author_id from public.burdens where id = target_burden_id;
+  elsif target_comfort_id is not null then
+    select author_id into target_author_id from public.comforts where id = target_comfort_id;
+  else
+    raise exception 'Provide either target_burden_id or target_comfort_id';
+  end if;
+
+  if target_author_id is null then
+    raise exception 'Could not find an author to block for that content';
+  end if;
+
+  if target_author_id = auth.uid() then
+    raise exception 'You cannot block yourself';
+  end if;
+
+  insert into public.blocks (blocker_id, blocked_id)
+  values (auth.uid(), target_author_id)
+  on conflict (blocker_id, blocked_id) do nothing;
+end;
+$$;
+
+-- Supabase grants `anon` and `authenticated` EXECUTE directly on new public
+-- functions by default — REVOKE ... FROM PUBLIC only strips the implicit
+-- grant every role inherits through the PUBLIC pseudo-role, not those two
+-- direct grants, so both need revoking by name.
+revoke all on function public.block_author_of(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.block_author_of(uuid, uuid) to authenticated;
+
+-- Safety net: if any single piece of content collects 3+ reports, hide it
+-- immediately (back to 'pending') until a human looks at it again — rather
+-- than trusting the AI's original call forever. Runs as security definer
+-- because the person filing the 4th report is never the content's author,
+-- so they'd otherwise have no RLS permission to change its status at all.
+-- Nothing re-classifies a 'pending' row automatically (the moderation
+-- webhook only fires on INSERT, not UPDATE) — it stays hidden until you
+-- manually review it.
+create or replace function public.auto_hide_on_reports()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  report_count integer;
+begin
+  if new.burden_id is not null then
+    select count(*) into report_count from public.reports where burden_id = new.burden_id;
+    if report_count >= 3 then
+      update public.burdens set status = 'pending' where id = new.burden_id and status = 'approved';
+    end if;
+  elsif new.comfort_id is not null then
+    select count(*) into report_count from public.reports where comfort_id = new.comfort_id;
+    if report_count >= 3 then
+      update public.comforts set status = 'pending' where id = new.comfort_id and status = 'approved';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists reports_auto_hide on public.reports;
+create trigger reports_auto_hide
+  after insert on public.reports
+  for each row execute function public.auto_hide_on_reports();
 
 -- ---------------------------------------------------------------------------
 -- PHASE 5 — READ-ONLY VIEWS. Query these from the app, not the raw tables
@@ -360,3 +482,59 @@ select
   count(*) filter (where kind = 'care') as care_count
 from public.reactions
 group by burden_id;
+
+-- ADMIN_REVIEW_QUEUE — everything worth a human look, in one place: any
+-- burden or reply with at least one report (with how many and why), plus
+-- anything already 'blocked' or 'crisis' regardless of reports. No
+-- security_invoker: it needs to see every user's content, not just the
+-- querying user's own — which is exactly why the REVOKE below matters.
+-- This view is NOT for the app. It's for you, reading it directly in the
+-- SQL Editor (or a future admin tool using the secret key) — regular
+-- signed-in users must never be able to query it, since it's the one place
+-- author_id being hidden wouldn't save you (nothing here needs author_id
+-- to defeat anonymity — pseudonym + report reasons already do).
+drop view if exists public.admin_review_queue;
+create view public.admin_review_queue as
+select
+  'burden' as content_type,
+  b.id as content_id,
+  b.author_pseudonym,
+  b.room,
+  b.body,
+  b.status,
+  coalesce(rc.report_count, 0) as report_count,
+  coalesce(rc.report_reasons, '{}') as report_reasons,
+  b.created_at
+from public.burdens b
+left join (
+  select burden_id, count(*) as report_count, array_agg(reason) filter (where reason is not null) as report_reasons
+  from public.reports
+  where burden_id is not null
+  group by burden_id
+) rc on rc.burden_id = b.id
+where b.status in ('blocked', 'crisis') or coalesce(rc.report_count, 0) > 0
+
+union all
+
+select
+  'comfort' as content_type,
+  c.id as content_id,
+  c.author_pseudonym,
+  null as room,
+  c.body,
+  c.status,
+  coalesce(rc.report_count, 0) as report_count,
+  coalesce(rc.report_reasons, '{}') as report_reasons,
+  c.created_at
+from public.comforts c
+left join (
+  select comfort_id, count(*) as report_count, array_agg(reason) filter (where reason is not null) as report_reasons
+  from public.reports
+  where comfort_id is not null
+  group by comfort_id
+) rc on rc.comfort_id = c.id
+where c.status in ('blocked', 'crisis') or coalesce(rc.report_count, 0) > 0
+
+order by created_at desc;
+
+revoke all on public.admin_review_queue from anon, authenticated;

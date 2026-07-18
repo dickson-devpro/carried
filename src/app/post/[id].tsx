@@ -1,6 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -13,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { PostCard } from '@/components/post-card';
+import { ReportSheet } from '@/components/report-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
@@ -22,10 +24,13 @@ import { useTheme } from '@/hooks/use-theme';
 export default function PostDetailScreen() {
   const theme = useTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { posts, react, addReply } = usePosts();
+  const { posts, react, addReply, reportPost, reportComment, blockPostAuthor, blockCommentAuthor } =
+    usePosts();
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [reportingCommentId, setReportingCommentId] = useState<string | null>(null);
+  const [blockingCommentId, setBlockingCommentId] = useState<string | null>(null);
 
   const post = posts.find((p) => p.id === id);
 
@@ -57,6 +62,39 @@ export default function PostDetailScreen() {
     }
   };
 
+  // Blocking the post's own author makes the post itself vanish from
+  // `posts` (RLS excludes it from now on) — go back rather than leave the
+  // screen showing "Post not found" for content you just chose to hide.
+  const handleBlockPost = async (postId: string) => {
+    await blockPostAuthor(postId);
+    router.back();
+  };
+
+  const confirmBlockComment = (commentId: string, commentName: string) => {
+    Alert.alert(
+      'Block this stranger?',
+      `You'll never see ${commentName}'s posts or replies again. This can't be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Block',
+          style: 'destructive',
+          onPress: async () => {
+            setBlockingCommentId(commentId);
+            try {
+              await blockCommentAuthor(post.id, commentId);
+            } catch (err) {
+              console.error('[post detail] block comment author failed', err);
+              Alert.alert("Couldn't block", 'Please check your connection and try again.');
+            } finally {
+              setBlockingCommentId(null);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
@@ -74,7 +112,13 @@ export default function PostDetailScreen() {
               </ThemedText>
             </Pressable>
 
-            <PostCard post={post} onReact={react} expanded />
+            <PostCard
+              post={post}
+              onReact={react}
+              onReport={reportPost}
+              onBlock={handleBlockPost}
+              expanded
+            />
 
             <ThemedText type="small" themeColor="textSecondary" style={styles.sectionLabel}>
               {post.comments.length} KIND WORDS
@@ -109,6 +153,27 @@ export default function PostDetailScreen() {
                     <ThemedText type="small" themeColor="textSecondary">
                       🫂 {comment.reactions}
                     </ThemedText>
+                  </View>
+                  <View style={[styles.commentModerationRow, { borderTopColor: theme.cardBorder }]}>
+                    {comment.reported ? (
+                      <ThemedText type="small" themeColor="success">
+                        Reported ✓
+                      </ThemedText>
+                    ) : (
+                      <Pressable onPress={() => setReportingCommentId(comment.id)} hitSlop={8}>
+                        <ThemedText type="small" themeColor="textSecondary" style={styles.moderationLink}>
+                          Report
+                        </ThemedText>
+                      </Pressable>
+                    )}
+                    <Pressable
+                      onPress={() => confirmBlockComment(comment.id, comment.name)}
+                      disabled={blockingCommentId === comment.id}
+                      hitSlop={8}>
+                      <ThemedText type="small" themeColor="textSecondary" style={styles.moderationLink}>
+                        {blockingCommentId === comment.id ? 'Blocking…' : 'Block this stranger'}
+                      </ThemedText>
+                    </Pressable>
                   </View>
                 </View>
               ))}
@@ -161,6 +226,12 @@ export default function PostDetailScreen() {
           )}
         </KeyboardAvoidingView>
       </SafeAreaView>
+
+      <ReportSheet
+        visible={reportingCommentId !== null}
+        onClose={() => setReportingCommentId(null)}
+        onSubmit={(reason) => reportComment(post.id, reportingCommentId as string, reason)}
+      />
     </ThemedView>
   );
 }
@@ -220,6 +291,16 @@ const styles = StyleSheet.create({
   },
   commentName: {
     fontStyle: 'italic',
+  },
+  commentModerationRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    paddingTop: Spacing.two,
+  },
+  moderationLink: {
+    textDecorationLine: 'underline',
   },
   reviewBadge: {
     borderWidth: 1,

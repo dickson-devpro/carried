@@ -11,6 +11,11 @@ type NewPostInput = {
   text: string;
 };
 
+// Postgres unique-violation. Reporting/blocking the same thing twice hits
+// this — treated as success everywhere below, not an error, since the end
+// state (one report row, one block row) is identical either way.
+const UNIQUE_VIOLATION = '23505';
+
 type PostsContextValue = {
   posts: Post[];
   isLoading: boolean;
@@ -18,6 +23,10 @@ type PostsContextValue = {
   react: (postId: string, key: ReactionKey) => Promise<void>;
   addReply: (postId: string, text: string) => Promise<void>;
   addPost: (input: NewPostInput) => Promise<void>;
+  reportPost: (postId: string, reason: string | null) => Promise<void>;
+  reportComment: (postId: string, commentId: string, reason: string | null) => Promise<void>;
+  blockPostAuthor: (postId: string) => Promise<void>;
+  blockCommentAuthor: (postId: string, commentId: string) => Promise<void>;
 };
 
 const PostsContext = createContext<PostsContextValue | null>(null);
@@ -42,29 +51,27 @@ export function PostsProvider({ children }: PropsWithChildren) {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const refetch = async () => {
+    try {
+      const fetched = await fetchFeed();
+      setPosts(fetched);
+      setLoadError(null);
+    } catch (err) {
+      console.error('[posts] refetch failed', err);
+      setLoadError(err instanceof Error ? err.message : 'Could not load the feed.');
+    }
+  };
+
   useEffect(() => {
-    let isMounted = true;
-
-    fetchFeed()
-      .then((fetched) => {
-        if (isMounted) setPosts(fetched);
-      })
-      .catch((err) => {
-        if (isMounted) setLoadError(err instanceof Error ? err.message : 'Could not load the feed.');
-      })
-      .finally(() => {
-        if (isMounted) setIsLoading(false);
-      });
-
-    return () => {
-      isMounted = false;
-    };
+    setIsLoading(true);
+    refetch().finally(() => setIsLoading(false));
   }, []);
 
   // Reactions use optimistic UI: the screen updates the instant you tap,
   // before the network call even starts, then rolls back that one post if
-  // the write fails. Posting and replying don't — see the explanation sent
-  // alongside this change for why the two need different treatment.
+  // the write fails. Posting, replying, reporting, and blocking don't — see
+  // the explanation sent alongside this change for why reactions are
+  // different.
   const react = async (postId: string, key: ReactionKey) => {
     if (!session) return;
     const userId = session.user.id;
@@ -129,7 +136,14 @@ export function PostsProvider({ children }: PropsWithChildren) {
               ...p,
               comments: [
                 ...p.comments,
-                { id: data.id, name: data.author_pseudonym, text: data.body, reactions: 0, status: data.status },
+                {
+                  id: data.id,
+                  name: data.author_pseudonym,
+                  text: data.body,
+                  reactions: 0,
+                  status: data.status,
+                  reported: false,
+                },
               ],
             }
           : p
@@ -172,13 +186,81 @@ export function PostsProvider({ children }: PropsWithChildren) {
       echoes: 0,
       daysLeft: 7,
       comments: [],
+      reported: false,
     };
 
     setPosts((prev) => [newPost, ...prev]);
   };
 
+  const reportPost = async (postId: string, reason: string | null) => {
+    if (!session) throw new Error('Not signed in yet.');
+
+    const { error } = await supabase
+      .from('reports')
+      .insert({ burden_id: postId, reporter_id: session.user.id, reason });
+
+    if (error && error.code !== UNIQUE_VIOLATION) throw error;
+
+    setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, reported: true } : p)));
+  };
+
+  const reportComment = async (postId: string, commentId: string, reason: string | null) => {
+    if (!session) throw new Error('Not signed in yet.');
+
+    const { error } = await supabase
+      .from('reports')
+      .insert({ comfort_id: commentId, reporter_id: session.user.id, reason });
+
+    if (error && error.code !== UNIQUE_VIOLATION) throw error;
+
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId
+          ? { ...p, comments: p.comments.map((c) => (c.id === commentId ? { ...c, reported: true } : c)) }
+          : p
+      )
+    );
+  };
+
+  // Blocking never sends an author id anywhere from the client — it can't,
+  // since burdens_public/comforts_public deliberately don't expose one. The
+  // server-side block_author_of function resolves the author from the
+  // content id instead. Removes the specific post/comment you acted on
+  // immediately, then refetches in the background to also drop any other
+  // content by that same author already sitting in the loaded feed.
+  const blockPostAuthor = async (postId: string) => {
+    const { error } = await supabase.rpc('block_author_of', { target_burden_id: postId });
+    if (error) throw error;
+
+    setPosts((prev) => prev.filter((p) => p.id !== postId));
+    refetch();
+  };
+
+  const blockCommentAuthor = async (postId: string, commentId: string) => {
+    const { error } = await supabase.rpc('block_author_of', { target_comfort_id: commentId });
+    if (error) throw error;
+
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId ? { ...p, comments: p.comments.filter((c) => c.id !== commentId) } : p
+      )
+    );
+    refetch();
+  };
+
   const value = useMemo(
-    () => ({ posts, isLoading, loadError, react, addReply, addPost }),
+    () => ({
+      posts,
+      isLoading,
+      loadError,
+      react,
+      addReply,
+      addPost,
+      reportPost,
+      reportComment,
+      blockPostAuthor,
+      blockCommentAuthor,
+    }),
     [posts, isLoading, loadError, session, profile]
   );
 

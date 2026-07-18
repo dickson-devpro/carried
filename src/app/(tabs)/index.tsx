@@ -18,7 +18,7 @@ const todayLabel = new Date().toLocaleDateString('en-GB', {
 
 export default function TodayScreen() {
   const theme = useTheme();
-  const { posts, isLoading, loadError, react } = usePosts();
+  const { posts, isLoading, loadError, react, reportPost, blockPostAuthor } = usePosts();
   const [filter, setFilter] = useState<string>(FILTER_CHIPS[0]);
   const [awayDismissed, setAwayDismissed] = useState(false);
 
@@ -137,7 +137,13 @@ export default function TodayScreen() {
 
               <View style={styles.postList}>
                 {visiblePosts.map((post) => (
-                  <PostCard key={post.id} post={post} onReact={react} />
+                  <PostCard
+                    key={post.id}
+                    post={post}
+                    onReact={react}
+                    onReport={reportPost}
+                    onBlock={blockPostAuthor}
+                  />
                 ))}
               </View>
 

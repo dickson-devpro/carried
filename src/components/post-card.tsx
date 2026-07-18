@@ -1,7 +1,9 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { ReportSheet } from '@/components/report-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { Post, REACTIONS, ReactionKey } from '@/constants/posts';
 import { Spacing } from '@/constants/theme';
@@ -13,11 +15,13 @@ const LONG_TEXT_THRESHOLD = 220;
 type PostCardProps = {
   post: Post;
   onReact: (postId: string, key: ReactionKey) => void;
+  onReport: (postId: string, reason: string | null) => Promise<void>;
+  onBlock: (postId: string) => Promise<void>;
   /** Full, non-tappable view used on the post detail screen. */
   expanded?: boolean;
 };
 
-export function PostCard({ post, onReact, expanded = false }: PostCardProps) {
+export function PostCard({ post, onReact, onReport, onBlock, expanded = false }: PostCardProps) {
   const theme = useTheme();
   const isGratitude = post.type === 'gratitude';
   const total = post.reactions.hug + post.reactions.heart + post.reactions.care;
@@ -25,12 +29,40 @@ export function PostCard({ post, onReact, expanded = false }: PostCardProps) {
     .sort((a, b) => post.reactions[b.key] - post.reactions[a.key])
     .slice(0, 3);
   const clamp = !expanded && post.text.length > LONG_TEXT_THRESHOLD;
+  const [reportSheetVisible, setReportSheetVisible] = useState(false);
+  const [isBlocking, setIsBlocking] = useState(false);
 
   const openPost = () => {
     router.push({ pathname: '/post/[id]', params: { id: post.id } });
   };
 
+  const confirmBlock = () => {
+    Alert.alert(
+      'Block this stranger?',
+      `You'll never see ${post.name}'s posts or replies again. This can't be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Block',
+          style: 'destructive',
+          onPress: async () => {
+            setIsBlocking(true);
+            try {
+              await onBlock(post.id);
+            } catch (err) {
+              console.error('[post-card] block failed', err);
+              Alert.alert("Couldn't block", 'Please check your connection and try again.');
+            } finally {
+              setIsBlocking(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   return (
+    <>
     <Pressable
       disabled={expanded}
       onPress={openPost}
@@ -130,7 +162,35 @@ export function PostCard({ post, onReact, expanded = false }: PostCardProps) {
           </ThemedText>
         </View>
       </View>
+
+      {expanded && (
+        <View style={[styles.moderationRow, { borderTopColor: theme.cardBorder }]}>
+          {post.reported ? (
+            <ThemedText type="small" themeColor="success">
+              Reported ✓
+            </ThemedText>
+          ) : (
+            <Pressable onPress={() => setReportSheetVisible(true)} hitSlop={8}>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.moderationLink}>
+                Report
+              </ThemedText>
+            </Pressable>
+          )}
+          <Pressable onPress={confirmBlock} disabled={isBlocking} hitSlop={8}>
+            <ThemedText type="small" themeColor="textSecondary" style={styles.moderationLink}>
+              {isBlocking ? 'Blocking…' : 'Block this stranger'}
+            </ThemedText>
+          </Pressable>
+        </View>
+      )}
     </Pressable>
+
+    <ReportSheet
+      visible={reportSheetVisible}
+      onClose={() => setReportSheetVisible(false)}
+      onSubmit={(reason) => onReport(post.id, reason)}
+    />
+    </>
   );
 }
 
@@ -228,5 +288,15 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.7,
+  },
+  moderationRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderTopWidth: 1,
+    paddingTop: Spacing.two,
+  },
+  moderationLink: {
+    textDecorationLine: 'underline',
   },
 });

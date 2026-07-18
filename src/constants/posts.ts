@@ -13,6 +13,7 @@ export type Comment = {
   text: string;
   reactions: number;
   status: CommentStatus;
+  reported: boolean;
 };
 
 export type Post = {
@@ -28,8 +29,18 @@ export type Post = {
   echoes: number;
   daysLeft: number;
   comments: Comment[];
+  reported: boolean;
   timeCapsule?: boolean;
 };
+
+// Matches the reports.reason CHECK constraint in docs/supabase-schema.sql —
+// a one-tap picker, not free text.
+export const REPORT_REASONS: { value: string; label: string }[] = [
+  { value: 'unkind', label: 'Unkind' },
+  { value: 'identifying info', label: 'Identifying info' },
+  { value: 'spam', label: 'Spam' },
+  { value: 'worried about them', label: 'Worried about them' },
+];
 
 export const REACTIONS: { key: ReactionKey; emoji: string; label: string }[] = [
   { key: 'hug', emoji: '🫂', label: 'Hug' },

@@ -4,10 +4,10 @@ import { supabase } from '@/lib/supabase';
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 // Reads from the *_public views (see docs/supabase-schema.sql), not the raw
-// tables — those views already apply the same "approved + unexpired, or
-// yours" visibility rule and leave out the hidden author id column. Because
-// of that same rule, your own pending/crisis posts come back here too, not
-// just approved ones.
+// tables — those views already apply the same "approved + unexpired, not
+// blocked, or yours" visibility rule and leave out the hidden author id
+// column. Because of that same rule, your own pending/crisis posts come
+// back here too, not just approved ones.
 export async function fetchFeed(): Promise<Post[]> {
   const { data: burdens, error } = await supabase
     .from('burdens_public')
@@ -23,6 +23,7 @@ export async function fetchFeed(): Promise<Post[]> {
     { data: counts, error: countsError },
     { data: comforts, error: comfortsError },
     { data: myReactions, error: reactionsError },
+    { data: myReports, error: reportsError },
   ] = await Promise.all([
     supabase.from('burden_reaction_counts').select('*').in('burden_id', burdenIds),
     supabase
@@ -33,16 +34,26 @@ export async function fetchFeed(): Promise<Post[]> {
     // reactions' own RLS only ever returns the signed-in user's rows, so
     // this is already scoped to "my reactions" without filtering by user_id.
     supabase.from('reactions').select('burden_id, kind').in('burden_id', burdenIds),
+    // Same story: reports' RLS only ever returns reports *I* filed.
+    supabase.from('reports').select('burden_id, comfort_id'),
   ]);
 
   if (countsError) throw countsError;
   if (comfortsError) throw comfortsError;
   if (reactionsError) throw reactionsError;
+  if (reportsError) throw reportsError;
 
   const countsByBurden = new Map((counts ?? []).map((row) => [row.burden_id, row]));
   const myReactionByBurden = new Map(
     (myReactions ?? []).map((row) => [row.burden_id, row.kind as ReactionKey])
   );
+  const reportedBurdenIds = new Set(
+    (myReports ?? []).filter((r) => r.burden_id).map((r) => r.burden_id as string)
+  );
+  const reportedComfortIds = new Set(
+    (myReports ?? []).filter((r) => r.comfort_id).map((r) => r.comfort_id as string)
+  );
+
   const commentsByBurden = new Map<string, Comment[]>();
   for (const comfort of comforts ?? []) {
     const list = commentsByBurden.get(comfort.burden_id) ?? [];
@@ -52,6 +63,7 @@ export async function fetchFeed(): Promise<Post[]> {
       text: comfort.body,
       reactions: 0,
       status: comfort.status,
+      reported: reportedComfortIds.has(comfort.id),
     });
     commentsByBurden.set(comfort.burden_id, list);
   }
@@ -80,6 +92,7 @@ export async function fetchFeed(): Promise<Post[]> {
       echoes: 0,
       daysLeft,
       comments: commentsByBurden.get(burden.id) ?? [],
+      reported: reportedBurdenIds.has(burden.id),
     };
   });
 }
