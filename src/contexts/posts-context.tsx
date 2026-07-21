@@ -1,7 +1,16 @@
-import { createContext, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type PropsWithChildren,
+} from 'react';
 
 import { useAuth } from '@/contexts/auth-context';
 import { fetchFeed } from '@/lib/feed';
+import { maybeSoftPromptForPush } from '@/lib/push-notifications';
 import { supabase } from '@/lib/supabase';
 import type { Post, ReactionKey } from '@/constants/posts';
 
@@ -20,6 +29,7 @@ type PostsContextValue = {
   posts: Post[];
   isLoading: boolean;
   loadError: string | null;
+  refresh: () => Promise<void>;
   react: (postId: string, key: ReactionKey) => Promise<void>;
   addReply: (postId: string, text: string) => Promise<void>;
   addPost: (input: NewPostInput) => Promise<void>;
@@ -51,21 +61,39 @@ export function PostsProvider({ children }: PropsWithChildren) {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const refetch = async () => {
+  // Guaranteed non-null: PostsProvider only ever mounts inside AuthGate,
+  // which doesn't render its children until sign-in has already finished.
+  const userId = session!.user.id;
+
+  // useCallback here (keyed only on the effectively-constant userId) gives
+  // refetch/refresh a stable identity across renders. That matters because
+  // the Today screen passes `refresh` into useFocusEffect — if refresh were
+  // a brand-new function every render (as an inline `async () => {}` would
+  // be), useFocusEffect would treat that as "the dependencies changed,
+  // resubscribe," which re-triggers the effect, which calls refresh, which
+  // re-renders, which creates yet another new function — an infinite loop
+  // of refetches instead of the intended "once per focus."
+  const refetch = useCallback(async () => {
     try {
-      const fetched = await fetchFeed();
+      const fetched = await fetchFeed(userId);
       setPosts(fetched);
       setLoadError(null);
     } catch (err) {
       console.error('[posts] refetch failed', err);
       setLoadError(err instanceof Error ? err.message : 'Could not load the feed.');
     }
-  };
+  }, [userId]);
 
   useEffect(() => {
     setIsLoading(true);
     refetch().finally(() => setIsLoading(false));
-  }, []);
+  }, [refetch]);
+
+  // Exposed to screens for pull-to-refresh and "came back to this tab"
+  // refetches — moderation runs in the background after you post, so this
+  // is what actually turns a stale "Gently reviewing" badge into "approved"
+  // without needing to fully close and reopen the app.
+  const refresh = refetch;
 
   // Reactions use optimistic UI: the screen updates the instant you tap,
   // before the network call even starts, then rolls back that one post if
@@ -102,6 +130,11 @@ export function PostsProvider({ children }: PropsWithChildren) {
           .from('reactions')
           .insert({ burden_id: postId, user_id: userId, kind: key });
         if (error) throw error;
+        // Giving a brand-new reaction (as opposed to switching or removing
+        // one) is "giving comfort" — the moment this app calls engaged
+        // enough to gently ask about notifications. Only ever asks once
+        // per device; see maybeSoftPromptForPush.
+        maybeSoftPromptForPush(userId);
       }
     } catch (err) {
       console.error('[reactions] write failed, rolling back', err);
@@ -184,9 +217,10 @@ export function PostsProvider({ children }: PropsWithChildren) {
       reactions: { hug: 0, heart: 0, care: 0 },
       myReaction: null,
       echoes: 0,
-      daysLeft: 7,
+      daysLeft: 30,
       comments: [],
       reported: false,
+      isMine: true,
     };
 
     setPosts((prev) => [newPost, ...prev]);
@@ -253,6 +287,7 @@ export function PostsProvider({ children }: PropsWithChildren) {
       posts,
       isLoading,
       loadError,
+      refresh,
       react,
       addReply,
       addPost,

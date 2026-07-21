@@ -27,6 +27,14 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now()
 );
 
+-- Expo push token for this device, so a future daily job can look up "who
+-- gets today's morning notification." Null until the person opts in via the
+-- soft prompt (see maybeSoftPromptForPush in push-notifications.ts) — most
+-- rows will have no token, and that's fine, it's opt-in. `create table if
+-- not exists` above only helps on a fresh install, so this line adds the
+-- column either way, same pattern as the comforts.status backfill below.
+alter table public.profiles add column if not exists push_token text;
+
 -- 2. BURDENS — every post: a burden or a gratitude. Pseudonym + aura are
 --    copied onto the post at creation time, so nothing ever needs to look
 --    up "who posted this" to display it.
@@ -42,8 +50,15 @@ create table if not exists public.burdens (
   status text not null default 'pending'
     check (status in ('pending', 'approved', 'blocked', 'crisis')),
   created_at timestamptz not null default now(),
-  expires_at timestamptz not null default (now() + interval '7 days')
+  expires_at timestamptz not null default (now() + interval '30 days')
 );
+
+-- Retroactively widens the default for a table created under an earlier
+-- version of this script (7 days) — only affects rows inserted from here on;
+-- it does NOT change expires_at on posts that already exist. See the note
+-- sent alongside this change for an optional one-time backfill query if you
+-- want already-live posts to also get the longer window.
+alter table public.burdens alter column expires_at set default (now() + interval '30 days');
 
 create index if not exists burdens_feed_idx on public.burdens (status, expires_at);
 create index if not exists burdens_author_idx on public.burdens (author_id);

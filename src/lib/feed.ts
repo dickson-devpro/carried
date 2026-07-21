@@ -8,7 +8,13 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 // blocked, or yours" visibility rule and leave out the hidden author id
 // column. Because of that same rule, your own pending/crisis posts come
 // back here too, not just approved ones.
-export async function fetchFeed(): Promise<Post[]> {
+//
+// `userId` is only ever used to answer "which of these are mine?" (for the
+// Yours tab) — it's your own id, already known to your own device, so
+// asking the base `burdens` table "give me the ids where author_id = me"
+// doesn't expose anything the _public views weren't already letting you see
+// under the "or author_id = auth.uid()" clause of their own RLS policy.
+export async function fetchFeed(userId: string): Promise<Post[]> {
   const { data: burdens, error } = await supabase
     .from('burdens_public')
     .select('*')
@@ -24,6 +30,7 @@ export async function fetchFeed(): Promise<Post[]> {
     { data: comforts, error: comfortsError },
     { data: myReactions, error: reactionsError },
     { data: myReports, error: reportsError },
+    { data: myBurdens, error: myBurdensError },
   ] = await Promise.all([
     supabase.from('burden_reaction_counts').select('*').in('burden_id', burdenIds),
     supabase
@@ -36,12 +43,18 @@ export async function fetchFeed(): Promise<Post[]> {
     supabase.from('reactions').select('burden_id, kind').in('burden_id', burdenIds),
     // Same story: reports' RLS only ever returns reports *I* filed.
     supabase.from('reports').select('burden_id, comfort_id'),
+    // Just ids, just mine — enough to flag isMine below without touching
+    // the hidden author_id column anywhere else in this function.
+    supabase.from('burdens').select('id').eq('author_id', userId),
   ]);
 
   if (countsError) throw countsError;
   if (comfortsError) throw comfortsError;
   if (reactionsError) throw reactionsError;
   if (reportsError) throw reportsError;
+  if (myBurdensError) throw myBurdensError;
+
+  const mineIds = new Set((myBurdens ?? []).map((b) => b.id as string));
 
   const countsByBurden = new Map((counts ?? []).map((row) => [row.burden_id, row]));
   const myReactionByBurden = new Map(
@@ -93,6 +106,7 @@ export async function fetchFeed(): Promise<Post[]> {
       daysLeft,
       comments: commentsByBurden.get(burden.id) ?? [],
       reported: reportedBurdenIds.has(burden.id),
+      isMine: mineIds.has(burden.id),
     };
   });
 }

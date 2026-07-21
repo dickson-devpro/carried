@@ -10,9 +10,10 @@ carrying (a burden) or a moment of gratitude, under a made-up persistent name
 with a short reaction (🫂 Hug, ❤️ Heart, 🤗 Care) or a kind reply.
 
 Key concept: **"Today's Edition"**. Instead of an infinite scroll, people get
-one curated daily batch of posts to read and respond to, plus an always-open
+one curated, randomly-ordered daily batch of posts (capped at `EDITION_SIZE`
+in `src/constants/posts.ts`) to read and respond to, plus an always-open
 "Quiet Room" for giving comfort beyond the daily edition. Burden posts fade
-away after 7 days — nothing is meant to be permanent or searchable later.
+away after 30 days — nothing is meant to be permanent or searchable later.
 
 The full interactive spec (web prototype) lives at `docs/carried-final.jsx`.
 Wireframes are at `docs/carried-wireframes.pdf`. Treat `carried-final.jsx` as

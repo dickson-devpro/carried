@@ -17,6 +17,7 @@ import { PostCard } from '@/components/post-card';
 import { ReportSheet } from '@/components/report-sheet';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { REVIEW_BADGE_LABEL } from '@/constants/posts';
 import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePosts } from '@/contexts/posts-context';
 import { useTheme } from '@/hooks/use-theme';
@@ -145,7 +146,7 @@ export default function PostDetailScreen() {
                             { borderColor: theme.gold, backgroundColor: theme.backgroundSelected },
                           ]}>
                           <ThemedText type="small" themeColor="gold" style={styles.reviewBadgeText}>
-                            Gently reviewing
+                            {REVIEW_BADGE_LABEL[comment.status]}
                           </ThemedText>
                         </View>
                       )}

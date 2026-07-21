@@ -31,6 +31,20 @@ export type Post = {
   comments: Comment[];
   reported: boolean;
   timeCapsule?: boolean;
+  /** True only for posts the signed-in device itself authored — used by the Yours tab. */
+  isMine: boolean;
+};
+
+// What to show for each non-approved status. 'pending' is genuinely
+// still-in-progress — the AI classifier hasn't looked at it yet — but
+// 'blocked' and 'crisis' are already-final outcomes that will never turn
+// into 'approved' on their own. Lumping all three under one "Gently
+// reviewing" badge (the bug this fixes) made a rejected post look like it
+// was stuck reviewing forever, no matter how many times you refreshed.
+export const REVIEW_BADGE_LABEL: Record<Exclude<PostStatus, 'approved'>, string> = {
+  pending: 'Gently reviewing',
+  blocked: "Didn't meet our guidelines",
+  crisis: 'Held privately for your safety',
 };
 
 // Matches the reports.reason CHECK constraint in docs/supabase-schema.sql —
@@ -56,6 +70,16 @@ export const FILTER_CHIPS = [
   'Loneliness',
   'Work',
 ];
+
+// How many posts make up one random "Today's Edition" batch — see
+// shuffle() usage in (tabs)/index.tsx. Picked as a reasonable "one sitting"
+// amount for now; bump it as post volume grows. If this app gets to the
+// point where fetchFeed() is pulling thousands of rows just to keep 20 of
+// them, move the random pick server-side (a Postgres function doing
+// `order by random() limit N`) instead of raising this number — that keeps
+// the amount of data sent to the phone proportional to the edition size, not
+// to total site-wide traffic.
+export const EDITION_SIZE = 20;
 
 export const BURDEN_ROOMS = [
   'Grief',

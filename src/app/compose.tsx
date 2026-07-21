@@ -184,7 +184,7 @@ function ComposeForm({
               ) : (
                 <>
                   You'll post as <ThemedText type="smallBold" themeColor="primary">{pseudonym}</ThemedText> —
-                  never your real name. Your words fade in 7 days.
+                  never your real name. Your words fade in 30 days.
                 </>
               )}
             </ThemedText>

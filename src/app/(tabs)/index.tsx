@@ -1,14 +1,16 @@
-import { useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { PostCard } from '@/components/post-card';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { FILTER_CHIPS } from '@/constants/posts';
+import { EDITION_SIZE, FILTER_CHIPS } from '@/constants/posts';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePosts } from '@/contexts/posts-context';
 import { useTheme } from '@/hooks/use-theme';
+import { shuffle } from '@/lib/shuffle';
 
 const todayLabel = new Date().toLocaleDateString('en-GB', {
   weekday: 'long',
@@ -18,18 +20,56 @@ const todayLabel = new Date().toLocaleDateString('en-GB', {
 
 export default function TodayScreen() {
   const theme = useTheme();
-  const { posts, isLoading, loadError, react, reportPost, blockPostAuthor } = usePosts();
+  const { posts, isLoading, loadError, refresh, react, reportPost, blockPostAuthor } = usePosts();
   const [filter, setFilter] = useState<string>(FILTER_CHIPS[0]);
   const [awayDismissed, setAwayDismissed] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // The random batch of ids that make up this open's Today's Edition. Kept
+  // as its own state, separate from `posts`, so it's picked ONCE — reactions
+  // and background refetches update posts' contents in place without
+  // reshuffling or resizing the batch out from under someone mid-scroll.
+  // Pulling to refresh (below) is the one thing that clears it, so a fresh
+  // random batch gets drawn on purpose.
+  const [editionIds, setEditionIds] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    if (!isLoading && editionIds === null && posts.length > 0) {
+      setEditionIds(shuffle(posts.map((p) => p.id)).slice(0, EDITION_SIZE));
+    }
+  }, [isLoading, posts, editionIds]);
+
+  // Refetches (not reshuffles) every time this tab regains focus — e.g.
+  // coming back from the post detail screen, or switching tabs and back —
+  // so a post that finished moderation in the background stops showing a
+  // stale "Gently reviewing" badge without needing a full app restart.
+  useFocusEffect(
+    useCallback(() => {
+      refresh();
+    }, [refresh])
+  );
+
+  const onRefresh = async () => {
+    setIsRefreshing(true);
+    await refresh();
+    setEditionIds(null);
+    setIsRefreshing(false);
+  };
+
+  const editionPosts = useMemo(() => {
+    if (!editionIds) return [];
+    const byId = new Map(posts.map((p) => [p.id, p]));
+    return editionIds.map((id) => byId.get(id)).filter((p): p is (typeof posts)[number] => Boolean(p));
+  }, [editionIds, posts]);
 
   const visiblePosts = useMemo(
     () =>
-      posts.filter((p) => {
+      editionPosts.filter((p) => {
         if (filter === "Today's edition") return true;
         if (filter === '✨ Gratitude') return p.type === 'gratitude';
         return p.room === filter;
       }),
-    [posts, filter]
+    [editionPosts, filter]
   );
 
   const totalHeld = useMemo(
@@ -42,7 +82,10 @@ export default function TodayScreen() {
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <ScrollView
           contentContainerStyle={styles.scrollContent}
-          showsVerticalScrollIndicator={false}>
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl refreshing={isRefreshing} onRefresh={onRefresh} tintColor={theme.primary} />
+          }>
           <View style={styles.header}>
             <View>
               <ThemedText type="small" themeColor="textSecondary">

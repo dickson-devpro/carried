@@ -5,7 +5,7 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ReportSheet } from '@/components/report-sheet';
 import { ThemedText } from '@/components/themed-text';
-import { Post, REACTIONS, ReactionKey } from '@/constants/posts';
+import { Post, REACTIONS, ReactionKey, REVIEW_BADGE_LABEL } from '@/constants/posts';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -92,7 +92,7 @@ export function PostCard({ post, onReact, onReport, onBlock, expanded = false }:
             <View
               style={[styles.reviewBadge, { borderColor: theme.gold, backgroundColor: theme.backgroundSelected }]}>
               <ThemedText type="small" themeColor="gold" style={styles.reviewBadgeText}>
-                Gently reviewing
+                {REVIEW_BADGE_LABEL[post.status]}
               </ThemedText>
             </View>
           )}
